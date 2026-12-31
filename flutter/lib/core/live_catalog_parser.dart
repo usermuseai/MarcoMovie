@@ -209,6 +209,40 @@ class LiveCatalogParser {
     return null;
   }
 
+  /// 平台索引 {"pingtai":[{title,address}]}: 返回 (平台名, 绝对地址) 列表,
+  /// address 相对源 URL 解析; 不是索引格式时返回空列表。
+  static List<({String title, String url})> platformIndexEntries(
+    String content, {
+    String origin = '',
+  }) {
+    try {
+      final text = content.replaceFirst(RegExp(r'^\uFEFF'), '').trim();
+      if (!text.startsWith('{')) return const [];
+      final decoded = jsonDecode(CmsParser.stripJsonComments(text));
+      if (decoded is! Map || decoded['pingtai'] is! List) return const [];
+      final out = <({String title, String url})>[];
+      for (final item in decoded['pingtai'] as List) {
+        if (item is! Map) continue;
+        final address = '${item['address'] ?? ''}'.trim();
+        if (address.isEmpty) continue;
+        final url = origin.isEmpty
+            ? address
+            : CmsParser.resolveUrl(origin, address);
+        final uri = Uri.tryParse(url);
+        if (uri == null ||
+            !const {'http', 'https'}.contains(uri.scheme.toLowerCase()) ||
+            uri.host.isEmpty) {
+          continue;
+        }
+        final title = '${item['title'] ?? item['name'] ?? ''}'.trim();
+        out.add((title: title.isEmpty ? '平台${out.length + 1}' : title, url: url));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static List<LiveGroup> parse(
     String content, {
     String origin = '',
@@ -330,7 +364,10 @@ class LiveCatalogParser {
       }
       if (item is! Map) return;
       final h = merge([inherited, headers(item)]);
-      for (final field in ['lives', 'groups', 'channels']) {
+      // 平台索引 {"pingtai":[{title,address}]} 由加载层逐个拉取展开,
+      // 解析层跳过, 避免把平台文件地址当成流地址。
+      if (item['pingtai'] is List) return;
+      for (final field in ['zhubo', 'lives', 'groups', 'channels']) {
         if (item[field] is List || item[field] is Map) {
           jsonItem(
             item[field],
@@ -343,10 +380,20 @@ class LiveCatalogParser {
           return;
         }
       }
-      final g = '${item['group'] ?? item['group-title'] ?? group}';
+      // zhubo 格式 {title,address,img}: address 是流地址, img 是封面;
+      // 无分类字段时按封面路径分区代码分组, 刷新时分类保持一致。
+      final img = '${item['img'] ?? item['xinimg'] ?? ''}';
+      var g = '${item['group'] ?? item['group-title'] ?? group}';
+      if (item['group'] == null && item['group-title'] == null) {
+        if (img.contains('/7701/')) {
+          g = '一区';
+        } else if (img.contains('/7707/')) {
+          g = '二区';
+        }
+      }
       final name = '${item['name'] ?? item['title'] ?? '频道'}';
-      final logo = '${item['logo'] ?? item['tvg-logo'] ?? ''}';
-      final raw = item['urls'] ?? item['url'];
+      final logo = '${item['logo'] ?? item['tvg-logo'] ?? img}';
+      final raw = item['urls'] ?? item['url'] ?? item['address'];
       for (final stream in raw is List ? raw : [raw]) {
         final url = stream is Map ? stream['url'] : stream;
         if (url is! String) continue;

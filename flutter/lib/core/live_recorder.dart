@@ -1,0 +1,166 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+/// 直播录制: 直链 (FLV/MP4/MKV/TS) 边下边存; m3u8 轮询拉新分片顺序拼接存 .ts。
+/// 保存到用户下载目录 MarcoMovie录制 文件夹。同一时间只录一路。
+class LiveRecorder {
+  LiveRecorder._();
+  static final LiveRecorder instance = LiveRecorder._();
+
+  bool _recording = false;
+  bool _stopRequested = false;
+  HttpClient? _client;
+  String _filePath = '';
+  int _bytes = 0;
+  DateTime? _startedAt;
+
+  bool get isRecording => _recording;
+
+  /// 开始或停止录制。返回提示文案 (开始/已保存/失败原因)。
+  Future<String> toggle({
+    required String title,
+    required String url,
+    Map<String, String> headers = const {},
+  }) async {
+    if (_recording) {
+      _stopRequested = true;
+      _client?.close(force: true);
+      return '正在停止录制…';
+    }
+    if (url.trim().isEmpty) return '没有可录制的直播地址';
+    _recording = true;
+    _stopRequested = false;
+    _bytes = 0;
+    _startedAt = DateTime.now();
+    // 后台运行, 完成/中断时通过 onFinished 通知 UI。
+    unawaited(_run(title, url.trim(), headers));
+    return '开始录制';
+  }
+
+  void Function(String message)? onFinished;
+
+  Future<Directory> _outputDir() async {
+    final home =
+        Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '.';
+    final dir = Directory(
+        '$home${Platform.pathSeparator}Downloads${Platform.pathSeparator}MarcoMovie录制');
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  String _extension(String url) {
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    for (final ext in ['.flv', '.mp4', '.mkv', '.mov', '.ts']) {
+      if (path.endsWith(ext)) return ext;
+    }
+    return '.ts';
+  }
+
+  Future<void> _run(
+      String title, String url, Map<String, String> headers) async {
+    IOSink? sink;
+    try {
+      final dir = await _outputDir();
+      final safe = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+      final name = safe.isEmpty ? '直播' : safe.substring(0, safe.length > 40 ? 40 : safe.length);
+      final now = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final stamp =
+          '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
+      final file = File(
+          '${dir.path}${Platform.pathSeparator}${name}_$stamp${_extension(url)}');
+      _filePath = file.path;
+      sink = file.openWrite();
+      _client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 15)
+        ..userAgent =
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+      if (url.toLowerCase().contains('.m3u8')) {
+        await _recordHls(url, headers, sink);
+      } else {
+        await _recordDirect(url, headers, sink);
+      }
+      await sink.flush();
+      await sink.close();
+      final secs = DateTime.now().difference(_startedAt!).inSeconds;
+      final mb = (_bytes / 1024 / 1024).toStringAsFixed(1);
+      onFinished?.call('录制已保存 · ${file.path.split(Platform.pathSeparator).last} · ${mb}MB · ${secs}s');
+    } catch (e) {
+      try {
+        await sink?.flush();
+        await sink?.close();
+      } catch (_) {}
+      final mb = (_bytes / 1024 / 1024).toStringAsFixed(1);
+      onFinished?.call(_stopRequested
+          ? '录制已保存 · ${_filePath.split(Platform.pathSeparator).last} · ${mb}MB'
+          : '录制中断 · 已保存 ${mb}MB');
+    } finally {
+      _recording = false;
+      _client?.close(force: true);
+      _client = null;
+    }
+  }
+
+  Future<HttpClientResponse> _get(String url, Map<String, String> headers) async {
+    final req = await _client!.getUrl(Uri.parse(url));
+    headers.forEach(req.headers.set);
+    return req.close();
+  }
+
+  Future<void> _recordDirect(
+      String url, Map<String, String> headers, IOSink sink) async {
+    final resp = await _get(url, headers);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw HttpException('HTTP ${resp.statusCode}');
+    }
+    await for (final chunk in resp) {
+      if (_stopRequested) break;
+      sink.add(chunk);
+      _bytes += chunk.length;
+    }
+  }
+
+  Future<void> _recordHls(
+      String url, Map<String, String> headers, IOSink sink) async {
+    final seen = <String>{};
+    var playlistUrl = url;
+    while (!_stopRequested) {
+      final resp = await _get(playlistUrl, headers);
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw HttpException('HTTP ${resp.statusCode}');
+      }
+      final text = await resp.transform(utf8.decoder).join();
+      final lines = text.split('\n').map((l) => l.trim()).toList();
+      // 主播放列表: 跟随第一个 variant。
+      final variantIdx =
+          lines.indexWhere((l) => l.startsWith('#EXT-X-STREAM-INF'));
+      if (variantIdx >= 0) {
+        final next = lines.skip(variantIdx + 1).firstWhere(
+            (l) => l.isNotEmpty && !l.startsWith('#'),
+            orElse: () => '');
+        if (next.isEmpty) throw const FormatException('m3u8 无 variant');
+        playlistUrl = Uri.parse(playlistUrl).resolve(next).toString();
+        continue;
+      }
+      var added = false;
+      for (final line in lines) {
+        if (_stopRequested) break;
+        if (line.isEmpty || line.startsWith('#')) continue;
+        final segUrl = Uri.parse(playlistUrl).resolve(line).toString();
+        if (!seen.add(segUrl)) continue;
+        final seg = await _get(segUrl, headers);
+        if (seg.statusCode < 200 || seg.statusCode >= 300) continue;
+        await for (final chunk in seg) {
+          sink.add(chunk);
+          _bytes += chunk.length;
+        }
+        added = true;
+      }
+      if (text.contains('#EXT-X-ENDLIST')) break;
+      if (!added) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+  }
+}

@@ -4373,6 +4373,40 @@ class CmsClient {
               key.toLowerCase() == 'accept' && !source.headers.keys.any((k) => k.toLowerCase() == 'accept'));
         }));
     }
+    // 平台索引 {"pingtai":[{title,address}]}: 逐个拉取平台主播列表
+    // (并发 16, 单平台失败跳过), 按平台名分组; 导入索引地址刷新即可展开全部平台。
+    final platforms =
+        LiveCatalogParser.platformIndexEntries(raw, origin: origin);
+    if (platforms.isNotEmpty) {
+      final expanded = <LiveGroup>[];
+      var total = 0;
+      for (var i = 0; i < platforms.length && total < 12000; i += 16) {
+        final batch = platforms.skip(i).take(16).toList();
+        final results = await Future.wait(batch.map((p) async {
+          try {
+            final text = CmsParser.decodeConfigDocument(
+                await _getBytes(p.url, headers: source.headers));
+            final parsed = CmsParser.parseLivePlaylist(text,
+                origin: p.url, headers: playbackHeaders);
+            final channels = [
+              for (final g in parsed)
+                for (final c in g.channels) c.copyWith(group: p.title),
+            ];
+            return channels.isEmpty
+                ? null
+                : LiveGroup(name: p.title, channels: channels);
+          } catch (_) {
+            return null;
+          }
+        }));
+        for (final g in results) {
+          if (g == null) continue;
+          expanded.add(g);
+          total += g.channels.length;
+        }
+      }
+      if (expanded.isNotEmpty) return expanded;
+    }
     final groups = CmsParser.parseLivePlaylist(raw, origin: origin, headers: playbackHeaders);
     if (groups.isEmpty) throw const FormatException('来源未返回可播放的直播频道，请重试或切换直播来源');
     return groups;

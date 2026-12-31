@@ -21,6 +21,8 @@ import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
 import '../core/container_metadata_reader.dart';
 import '../core/download_service.dart';
+import '../core/live_recorder.dart';
+import 'package:window_manager/window_manager.dart' as wm;
 import '../core/danmu/dandanplay_provider.dart';
 import '../core/danmu/danmu_prefs.dart';
 import '../core/danmu/provider.dart';
@@ -768,6 +770,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       defaultTargetPlatform == TargetPlatform.macOS ||
       defaultTargetPlatform == TargetPlatform.linux;
   BoxFit _fit = BoxFit.contain;
+  // 直播默认竖屏比例 (Windows 窗口场景: 窗口调成竖屏比例), 旋转按钮切换横屏。
+  bool _livePortrait = true;
   Timer? _hideTimer;
   Timer? _historyTimer;
   EmbyPlaybackSession? _embySession;
@@ -6083,6 +6087,47 @@ class _PlayerScreenState extends State<PlayerScreen>
     } catch (error) {
       _pendingIosOrientationFeedback = null;
       _windowError(error);
+    }
+  }
+
+  /// 直播旋转: Windows 无屏幕方向概念, 把窗口在竖屏 (9:16) 与横屏 (16:9)
+  /// 比例间切换; 全屏状态下只切换标记并提示先退出全屏。
+  Future<void> _toggleLivePortrait() async {
+    setState(() => _livePortrait = !_livePortrait);
+    if (_desktop && _desktopWindow?.fullscreen != true) {
+      try {
+        await wm.windowManager
+            .setSize(_livePortrait ? const Size(540, 960) : const Size(1280, 720));
+      } catch (error) {
+        debugPrint('Live portrait resize failed: $error');
+      }
+    }
+    if (mounted) {
+      _showHud(_livePortrait ? '已切换为竖屏比例' : '已切换为横屏比例');
+      _scheduleHide();
+    }
+  }
+
+  Future<void> _toggleLiveRecording() async {
+    final recorder = LiveRecorder.instance;
+    recorder.onFinished = (message) {
+      if (mounted) {
+        setState(() {});
+        _showHud(message);
+      }
+    };
+    final url = _activeResolvedMediaUrl.isNotEmpty
+        ? _activeResolvedMediaUrl
+        : _currentEpisode.url;
+    final message = await recorder.toggle(
+      title: _displayTitle,
+      url: url,
+      headers: _currentEpisode.headers,
+    );
+    if (mounted) {
+      setState(() {});
+      _showHud(message);
+      _scheduleHide();
     }
   }
 
@@ -13595,6 +13640,78 @@ class _PlayerScreenState extends State<PlayerScreen>
                   SizedBox(width: 4 * scale),
                   Text(
                     _fullscreenLabel(isLandscape),
+                    style: TextStyle(
+                      color: AppleColors.labelPrimary,
+                      fontSize: 12 * scale,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        if (_isLiveStream && includeLiveFullscreen) ...[
+          SizedBox(width: 8 * scale),
+          CupertinoButton(
+            key: const Key('player-live-rotate'),
+            padding: EdgeInsets.zero,
+            minSize: 34 * scale,
+            onPressed: _toggleLivePortrait,
+            child: AppleGlassSurface(
+              padding: EdgeInsets.symmetric(
+                horizontal: 11 * scale,
+                vertical: 7 * scale,
+              ),
+              borderRadius: BorderRadius.circular(999),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    CupertinoIcons.rotate_right,
+                    color: AppleColors.labelPrimary,
+                    size: 15 * scale,
+                  ),
+                  SizedBox(width: 4 * scale),
+                  Text(
+                    _livePortrait ? '竖屏' : '横屏',
+                    style: TextStyle(
+                      color: AppleColors.labelPrimary,
+                      fontSize: 12 * scale,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(width: 8 * scale),
+          CupertinoButton(
+            key: const Key('player-live-record'),
+            padding: EdgeInsets.zero,
+            minSize: 34 * scale,
+            onPressed: _toggleLiveRecording,
+            child: AppleGlassSurface(
+              padding: EdgeInsets.symmetric(
+                horizontal: 11 * scale,
+                vertical: 7 * scale,
+              ),
+              borderRadius: BorderRadius.circular(999),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    LiveRecorder.instance.isRecording
+                        ? CupertinoIcons.stop_circle
+                        : CupertinoIcons.recordingtape,
+                    color: LiveRecorder.instance.isRecording
+                        ? CupertinoColors.systemRed
+                        : AppleColors.labelPrimary,
+                    size: 15 * scale,
+                  ),
+                  SizedBox(width: 4 * scale),
+                  Text(
+                    LiveRecorder.instance.isRecording ? '停止' : '录制',
                     style: TextStyle(
                       color: AppleColors.labelPrimary,
                       fontSize: 12 * scale,
