@@ -1759,12 +1759,14 @@ public final class LiveTvViewController: UIViewController,
         flexSpacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
         flexSpacer.setContentCompressionResistancePriority(.fittingSizeLevel, for: .horizontal)
 
+        // 直播默认竖屏全屏 (与安卓版一致), 横屏靠播放器内旋转按钮切换。
         styleStagePillButton(
             liveStagePortraitButton,
-            title: "竖屏",
+            title: "竖屏全屏",
             symbol: "rectangle.portrait",
-            accessibilityLabel: "竖屏播放",
-            identifier: "marco.live.mini_stage.portrait_play"
+            accessibilityLabel: "竖屏全屏播放",
+            identifier: "marco.live.mini_stage.portrait_play",
+            emphasized: true
         )
         liveStagePortraitButton.addTarget(self, action: #selector(openLivePortraitTapped), for: .touchUpInside)
 
@@ -1773,8 +1775,7 @@ public final class LiveTvViewController: UIViewController,
             title: "横屏",
             symbol: "arrow.up.left.and.arrow.down.right",
             accessibilityLabel: "全屏横屏播放",
-            identifier: "marco.live.mini_stage.landscape_play",
-            emphasized: true
+            identifier: "marco.live.mini_stage.landscape_play"
         )
         liveStageLandscapeButton.addTarget(self, action: #selector(openLiveLandscapeTapped), for: .touchUpInside)
 

@@ -5494,7 +5494,66 @@ public final class CmsClient: @unchecked Sendable {
             return try CmsParser.parseLivePlaylistWithMetadata(text, origin: source.origin, headers: source.headers)
         }
         let text = try await fetchText(from: rawUrl, headers: source.headers, maxBytes: LiveCatalogParser.maxBytes)
+        // 平台索引 ({"pingtai":[...]}) 本身没有频道: 并发拉取各平台主播列表,
+        // 按平台名分组; 单平台失败跳过, 全部失败则回落普通解析。
+        if let entries = LiveCatalogParser.platformIndexEntries(text, origin: rawUrl) {
+            let expanded = await expandPlatformIndex(entries: entries, headers: source.headers)
+            if !expanded.groups.isEmpty { return expanded }
+        }
         return try CmsParser.parseLivePlaylistWithMetadata(text, origin: rawUrl, headers: source.headers)
+    }
+
+    private func expandPlatformIndex(
+        entries: [(title: String, url: String)],
+        headers: [String: String]
+    ) async -> ParsedLivePlaylist {
+        var results: [(Int, String, [LiveChannel])] = []
+        // 每批并发 16 个平台, 与安卓版一致, 避免上百连接同时打开。
+        for batchStart in stride(from: 0, to: entries.count, by: 16) {
+            let batch = Array(entries[batchStart..<min(batchStart + 16, entries.count)])
+            let batchResults: [(Int, String, [LiveChannel])] = await withTaskGroup(
+                of: (Int, String, [LiveChannel])?.self
+            ) { group in
+                for (offset, entry) in batch.enumerated() {
+                    let index = batchStart + offset
+                group.addTask { [weak self] in
+                    guard let self else { return nil }
+                    guard let subText = try? await self.fetchText(
+                        from: entry.url,
+                        headers: headers,
+                        maxBytes: LiveCatalogParser.maxBytes
+                    ),
+                    let parsed = try? CmsParser.parseLivePlaylistWithMetadata(
+                        subText, origin: entry.url, headers: headers
+                    )
+                    else { return nil }
+                    var channels: [LiveChannel] = []
+                    for subGroup in parsed.groups {
+                        for var channel in subGroup.channels {
+                            channel.group = entry.title
+                            channels.append(channel)
+                        }
+                    }
+                    return channels.isEmpty ? nil : (index, entry.title, channels)
+                }
+            }
+                var collected: [(Int, String, [LiveChannel])] = []
+                for await item in group {
+                    if let item { collected.append(item) }
+                }
+                return collected
+            }
+            results.append(contentsOf: batchResults)
+        }
+        results.sort { $0.0 < $1.0 }
+        var groups: [LiveGroup] = []
+        var total = 0
+        for (_, title, channels) in results {
+            if total >= 12_000 { break }
+            groups.append(LiveGroup(name: title, channels: channels))
+            total += channels.count
+        }
+        return ParsedLivePlaylist(groups: groups, epgUrls: [])
     }
 
     // MARK: - Interactive Manual Source Verification (Never Auto-Bypasses CAPTCHA)

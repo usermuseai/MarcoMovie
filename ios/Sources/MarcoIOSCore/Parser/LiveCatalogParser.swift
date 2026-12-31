@@ -38,6 +38,41 @@ public enum LiveCatalogParser {
         return result
     }
 
+    /// 平台索引格式 {"pingtai":[{title,address,Number,xinimg}]} 的条目。
+    /// address 是相对当前源 URL 的平台主播列表文件; 不是该格式返回 nil。
+    public static func platformIndexEntries(
+        _ content: String,
+        origin: String
+    ) -> [(title: String, url: String)]? {
+        var text = content
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("{"),
+              let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
+              let dict = obj as? [String: Any],
+              let platforms = dict["pingtai"] as? [Any],
+              !platforms.isEmpty
+        else { return nil }
+        var entries: [(title: String, url: String)] = []
+        for (index, raw) in platforms.enumerated() {
+            guard let item = raw as? [String: Any],
+                  let address = (item["address"] as? String)?
+                      .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !address.isEmpty
+            else { continue }
+            let title = ((item["title"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolved = CmsParser.resolveUrl(base: origin, relative: address)
+            guard let u = URL(string: resolved),
+                  let scheme = u.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = u.host, !host.isEmpty
+            else { continue }
+            entries.append((title: title.isEmpty ? "平台\(index + 1)" : title, url: resolved))
+        }
+        return entries.isEmpty ? nil : entries
+    }
+
     public static func headers(from item: [String: Any]) -> [String: String] {
         func readMap(_ raw: Any?) -> [String: String] {
             guard let raw = raw, !(raw is NSNull) else { return [:] }
@@ -419,6 +454,8 @@ public enum LiveCatalogParser {
                 return
             }
             guard let dict = item as? [String: Any] else { return }
+            // 平台索引本身没有频道, 由加载层展开; 解析层直接跳过避免把平台文件当流地址。
+            if dict["pingtai"] != nil { return }
 
             for epgKey in ["epg", "epgUrl", "url-tvg", "x-tvg-url", "tvg-url"] {
                 if let s = dict[epgKey] as? String {
@@ -429,10 +466,10 @@ public enum LiveCatalogParser {
             }
 
             let h = mergeHeaders([inherited, headers(from: dict)])
-            for field in ["lives", "groups", "channels"] {
+            for field in ["lives", "groups", "channels", "zhubo"] {
                 if let nested = dict[field], nested is [Any] || nested is [String: Any] {
                     let nextGroup: String
-                    if field == "channels" {
+                    if field == "channels" || field == "zhubo" {
                         nextGroup = (dict["name"] as? String) ?? (dict["group"] as? String) ?? group
                     } else {
                         nextGroup = group
@@ -441,15 +478,19 @@ public enum LiveCatalogParser {
                     return
                 }
             }
-            let g = (dict["group"] as? String) ?? (dict["group-title"] as? String) ?? group
+            let logo = (dict["logo"] as? String) ?? (dict["tvg-logo"] as? String)
+                ?? (dict["img"] as? String) ?? (dict["xinimg"] as? String) ?? ""
+            // zhubo 主播列表没有分组字段, 按封面路径分一区/二区 (与安卓版一致);
+            // 显式 group 字段优先, 平台索引展开时外层会按平台名重新分组。
+            let zoneGroup: String? = logo.contains("/7701/") ? "一区" : (logo.contains("/7707/") ? "二区" : nil)
+            let g = (dict["group"] as? String) ?? (dict["group-title"] as? String) ?? zoneGroup ?? group
             let name = (dict["name"] as? String) ?? (dict["title"] as? String) ?? "频道"
-            let logo = (dict["logo"] as? String) ?? (dict["tvg-logo"] as? String) ?? ""
             let tvgId = (dict["tvg-id"] as? String) ?? (dict["tvgId"] as? String) ?? (dict["epgId"] as? String) ?? ""
             let tvgName = (dict["tvg-name"] as? String) ?? (dict["tvgName"] as? String) ?? ""
             let catchup = (dict["catchup-source"] as? String) ?? (dict["catchupSource"] as? String) ?? ""
             let rawStreams: [Any] = {
                 if let arr = dict["urls"] as? [Any] { return arr }
-                if let single = dict["urls"] ?? dict["url"] { return [single] }
+                if let single = dict["urls"] ?? dict["url"] ?? dict["address"] { return [single] }
                 return []
             }()
             for stream in rawStreams {

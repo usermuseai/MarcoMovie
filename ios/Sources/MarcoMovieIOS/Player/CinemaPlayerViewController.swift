@@ -677,6 +677,8 @@ public final class CinemaPlayerViewController: UIViewController,
     private let liveEpgSheetButton = CinemaHudPillButton(title: "节目单", symbolName: "calendar")
     private let liveAspectButton = CinemaHudPillButton(title: "适应屏幕", symbolName: "slider.horizontal.3")
     private let orientationButton = CinemaHudButton(symbolName: "rotate.right", pointSize: 14, diameter: 34)
+    private let liveRecordButton = CinemaHudPillButton(title: "录制", symbolName: "record.circle")
+    private let liveRecorder = LiveStreamRecorder()
 
     // Floating Pills & Banners
     private let gestureHudSurface = MarcoGlassSurfaceView(style: .capsule, cornerRadius: 20)
@@ -3319,6 +3321,12 @@ public final class CinemaPlayerViewController: UIViewController,
         liveAspectButton.onMenuWillDisplay = { [weak self] in self?.handleHudMenuWillDisplay() }
         liveAspectButton.onMenuWillEnd = { [weak self] in self?.handleHudMenuWillEnd() }
         orientationButton.addTarget(self, action: #selector(handleOrientationToggleTapped), for: .touchUpInside)
+        liveRecordButton.addTarget(self, action: #selector(handleLiveRecordTapped), for: .touchUpInside)
+        liveRecorder.onFinish = { [weak self] message in
+            guard let self else { return }
+            self.liveRecordButton.setContent(title: "录制", symbolName: "record.circle")
+            self.showToast(message)
+        }
 
         bottomActionsScroll.translatesAutoresizingMaskIntoConstraints = false
         bottomActionsScroll.showsHorizontalScrollIndicator = false
@@ -3670,6 +3678,7 @@ public final class CinemaPlayerViewController: UIViewController,
             linesButton,
             liveEpgSheetButton,
             liveAspectButton,
+            liveRecordButton,
             orientationButton,
         ]
         for control in controls {
@@ -13565,6 +13574,29 @@ public final class CinemaPlayerViewController: UIViewController,
             setHudVisible(true, animated: true)
             showToast("已解除屏幕锁定")
         }
+    }
+
+    @objc private func handleLiveRecordTapped() {
+        MarcoHaptics.light()
+        if liveRecorder.isRecording {
+            showToast(liveRecorder.toggle(title: "", urlString: "", headers: [:]))
+            return
+        }
+        let urlString = playbackSession.currentResolvedPlayback?.playableUrl.absoluteString
+            ?? playbackSession.currentResolvedURL?.absoluteString
+            ?? currentEpisode()?.url
+            ?? context.directStreamURL
+            ?? ""
+        var headers = playbackSession.currentStreamHeaders
+        if let episodeHeaders = currentEpisode()?.headers {
+            for (key, value) in episodeHeaders { headers[key] = value }
+        }
+        let title = currentLiveChannelName ?? context.liveChannelName ?? context.video.title
+        let message = liveRecorder.toggle(title: title, urlString: urlString, headers: headers)
+        if liveRecorder.isRecording {
+            liveRecordButton.setContent(title: "停止", symbolName: "stop.circle.fill")
+        }
+        showToast(message)
     }
 
     @objc private func handleOrientationToggleTapped() {
