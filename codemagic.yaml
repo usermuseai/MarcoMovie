@@ -29,6 +29,8 @@ workflows:
               if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
                   raise SystemExit(f'SHA-256 mismatch: {target}')
           PY
+          mkdir -p ios/Stage/cache
+          curl -fL --retry 3 -o ios/Stage/cache/libmpv-xcframeworks_v0.6.0_ios-universal-video-default.tar.gz https://github.com/media-kit/libmpv-darwin-build/releases/download/v0.6.0/libmpv-xcframeworks_v0.6.0_ios-universal-video-default.tar.gz
           python3 ios/prepare_ios.py --fetch-mpv-dir ios/Stage/mpv-xcframeworks
       - name: Prepare Python stage
         script: |
