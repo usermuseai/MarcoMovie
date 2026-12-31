@@ -1,0 +1,59 @@
+workflows:
+  ios-ipa:
+    name: MarcoMovie iOS IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 16.4
+      vars:
+        MARCOMOVIE_IOS_MIN_TARGET: "14.0"
+    scripts:
+      - name: Select Xcode 16
+        script: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 --version
+      - name: Fetch iOS runtime inputs
+        script: |
+          python3 - <<'PY'
+          import hashlib, subprocess
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from scripts.ios_cpython.run_cpython_probe import URL, SHA256
+          from scripts.prepare_catpaw_runtime import ASSETS
+          for url, expected, folder in [(URL, SHA256, Path('tools/python-ios')), (*ASSETS['ios'], Path('tools/catpaw'))]:
+              folder.mkdir(parents=True, exist_ok=True)
+              target = folder / Path(urlsplit(url).path).name
+              if not target.exists():
+                  subprocess.run(['curl','-fL','--retry','3','-o',str(target),url], check=True, timeout=600)
+              if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+                  raise SystemExit(f'SHA-256 mismatch: {target}')
+          PY
+          python3 ios/prepare_ios.py --fetch-mpv-dir ios/Stage/mpv-xcframeworks
+      - name: Prepare Python stage
+        script: |
+          python3 scripts/ios_runtime_cache.py validate --stage-dir ios/Stage/python-runtime --target device --arch arm64 || true
+          python3 scripts/prepare_ios_python_runtime.py prepare --stage-dir ios/Stage/python-runtime --frameworks ios/Stage/python-frameworks
+      - name: Prepare Xcode project
+        script: |
+          python3 scripts/prepare_catpaw_runtime.py --platform ios --destination ios/Stage/catpaw-frameworks
+          python3 ios/prepare_ios.py --min-ios 14.0 --sdk iphoneos --python-stage-dir ios/Stage/python-runtime --catpaw-frameworks-dir ios/Stage/catpaw-frameworks --mpv-xcframeworks-dir ios/Stage/mpv-xcframeworks
+      - name: Build and pack IPA
+        script: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json; print(json.load(open('ios/edition-versions.json'))['ios']['versionName'])")
+          BUILD_NUM=$(python3 -c "import json; print(json.load(open('ios/edition-versions.json'))['ios']['buildNumber'])")
+          if ! xcodebuild -project ios/RunnerProject/MarcoMovieIOS.xcodeproj -scheme MarcoMovieIOS -sdk iphoneos -configuration Release -derivedDataPath ios/DerivedData MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUM" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > ios/build-ios.log 2>&1; then
+            tail -n 200 ios/build-ios.log
+            exit 1
+          fi
+          APP_PATH="ios/DerivedData/Build/Products/Release-iphoneos/MarcoMovieIOS.app"
+          python3 ios/prepare_ios.py --embed-runtimes --app "$APP_PATH" --sdk iphoneos --python-stage-dir ios/Stage/python-runtime --catpaw-frameworks-dir ios/Stage/catpaw-frameworks --mpv-xcframeworks-dir ios/Stage/mpv-xcframeworks
+          mkdir -p ios/dist
+          IPA_NAME="MarcoMovie-$VERSION-ios14-unsigned.ipa"
+          python3 ios/patch_ios_ipa.py "$APP_PATH" --min-ios 14.0 --expected-version "$VERSION" --expected-build "$BUILD_NUM" --ipa "ios/dist/$IPA_NAME"
+          (cd ios/dist && shasum -a 256 "$IPA_NAME" > "$IPA_NAME.sha256")
+    artifacts:
+      - ios/dist/*.ipa
+      - ios/dist/*.sha256
+      - ios/build-ios.log
