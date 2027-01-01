@@ -11,6 +11,7 @@ class LiveRecorder {
   bool _recording = false;
   bool _stopRequested = false;
   HttpClient? _client;
+  Process? _ffmpeg;
   String _filePath = '';
   int _bytes = 0;
   DateTime? _startedAt;
@@ -27,6 +28,10 @@ class LiveRecorder {
     if (_recording) {
       _stopRequested = true;
       _client?.close(force: true);
+      try {
+        _ffmpeg?.stdin.writeln('q');
+        await _ffmpeg?.stdin.flush();
+      } catch (_) {}
       return '正在停止录制…';
     }
     if (url.trim().isEmpty) return '没有可录制的直播地址';
@@ -86,8 +91,9 @@ class LiveRecorder {
       String two(int v) => v.toString().padLeft(2, '0');
       final stamp =
           '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
+      final ext = _findFfmpeg() != null ? '.ts' : _extension(url);
       final file = File(
-          '${dir.path}${Platform.pathSeparator}${name}_$stamp${_extension(url)}');
+          '${dir.path}${Platform.pathSeparator}${name}_$stamp$ext');
       _filePath = file.path;
       sink = file.openWrite();
       _client = HttpClient()
@@ -95,7 +101,13 @@ class LiveRecorder {
         ..userAgent =
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
       _client!.badCertificateCallback = (cert, host, port) => true;
-      if (url.toLowerCase().contains('.m3u8')) {
+      final ffmpeg = _findFfmpeg();
+      if (ffmpeg != null) {
+        await sink.close();
+        sink = null;
+        await _recordFfmpeg(ffmpeg, url, headers, file.path);
+        _bytes = await file.length();
+      } else if (url.toLowerCase().contains('.m3u8')) {
         await _recordHls(url, headers, sink);
       } else {
         await _recordDirect(url, headers, sink);
@@ -176,10 +188,53 @@ class LiveRecorder {
         }
         added = true;
       }
-      if (text.contains('#EXT-X-ENDLIST')) break;
       if (!added) {
         await Future<void>.delayed(const Duration(seconds: 2));
       }
+    }
+  }
+
+  String? _findFfmpeg() {
+    final sep = Platform.pathSeparator;
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final candidates = [
+      '$exeDir${sep}ffmpeg.exe',
+      '$exeDir${sep}ffmpeg',
+      'ffmpeg',
+    ];
+    for (final c in candidates) {
+      if (c == 'ffmpeg' || File(c).existsSync()) return c;
+    }
+    return null;
+  }
+
+  Future<void> _recordFfmpeg(String ffmpeg, String url,
+      Map<String, String> headers, String outPath) async {
+    final headerLines = headers.entries
+        .map((e) => '${e.key}: ${e.value}')
+        .join('\r\n');
+    final args = <String>[
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-reconnect', '1', '-reconnect_streamed', '1',
+      '-reconnect_delay_max', '5',
+      '-user_agent',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      if (headerLines.isNotEmpty) ...['-headers', '$headerLines\r\n'],
+      '-i', url,
+      '-c', 'copy', '-f', 'mpegts', outPath,
+    ];
+    final proc = await Process.start(ffmpeg, args);
+    _ffmpeg = proc;
+    final err = StringBuffer();
+    proc.stderr.transform(utf8.decoder).listen((t) {
+      if (err.length < 500) err.write(t);
+    });
+    proc.stdout.drain<void>();
+    final code = await proc.exitCode;
+    _ffmpeg = null;
+    final len = await File(outPath).length().catchError((_) => 0);
+    if (!_stopRequested && len < 102400) {
+      throw HttpException('ffmpeg 退出码 $code · ${err.toString().trim()}');
     }
   }
 }

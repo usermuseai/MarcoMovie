@@ -248,7 +248,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-Android-TV-APK
-          retention-days: 1
           path: |
             dist/*-android-tv.apk
             dist/*-android-tv.apk.sha256
@@ -291,7 +290,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-Android-Mobile-APK
-          retention-days: 1
           path: |
             dist/*-android-mobile.apk
             dist/*-android-mobile.apk.sha256
@@ -362,6 +360,13 @@ jobs:
               Copy-Item $sysDll -Destination $releaseDir -Force
             }
           }
+          # Bundle ffmpeg for live recording (pull stream + remux, like 1号录播).
+          $ffZip = "$env:RUNNER_TEMP\ffmpeg-win64.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $ffZip
+          Expand-Archive -Path $ffZip -DestinationPath "$env:RUNNER_TEMP\ffmpeg-win64" -Force
+          $ffExe = Get-ChildItem -Path "$env:RUNNER_TEMP\ffmpeg-win64" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ffExe) { throw "ffmpeg.exe not found in downloaded archive" }
+          Copy-Item $ffExe.FullName -Destination "$releaseDir/ffmpeg.exe" -Force
           New-Item -ItemType Directory -Force dist | Out-Null
           $zipName = "MarcoMovie-$version-windows-x64.zip"
           Copy-Item "windows/runner/resources/app_icon.ico" "$releaseDir/MarcoMovie-$version.ico" -Force
@@ -373,7 +378,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-Windows-x64
-          retention-days: 1
           path: |
             flutter/dist/*.exe
             flutter/dist/*.zip
@@ -613,7 +617,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-macOS-App
-          retention-days: 1
           path: |
             macos/dist/*.zip
             macos/dist/*.sha256
@@ -753,7 +756,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-iOS14-Compat-IPA
-          retention-days: 1
           path: |
             ios/dist/*ios14*.ipa
             ios/dist/*ios14*.sha256
@@ -840,7 +842,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-AppleTV-IPA
-          retention-days: 1
           path: |
             flutter/dist/*.ipa
             flutter/dist/*.sha256
@@ -1047,7 +1048,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-HarmonyOS-HAP
-          retention-days: 1
           path: |
             flutter/dist/*.hap
             flutter/dist/*.sha256
