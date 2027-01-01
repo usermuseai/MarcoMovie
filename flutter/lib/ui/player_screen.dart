@@ -13798,6 +13798,39 @@ class _PlayerScreenState extends State<PlayerScreen>
           ),
           SizedBox(width: 8 * scale),
           CupertinoButton(
+            key: const Key('player-live-record-quality'),
+            padding: EdgeInsets.zero,
+            minSize: 34 * scale,
+            onPressed: () {
+              final recorder = LiveRecorder.instance;
+              const options = [0, 1080, 720, 480];
+              final idx = options.indexOf(recorder.qualityHeight);
+              recorder.qualityHeight = options[(idx + 1) % options.length];
+              setState(() {});
+              _showHud(recorder.qualityHeight == 0
+                  ? '录制清晰度: 原画'
+                  : '录制清晰度: ${recorder.qualityHeight}p');
+            },
+            child: AppleGlassSurface(
+              padding: EdgeInsets.symmetric(
+                horizontal: 11 * scale,
+                vertical: 7 * scale,
+              ),
+              borderRadius: BorderRadius.circular(999),
+              child: Text(
+                LiveRecorder.instance.qualityHeight == 0
+                    ? '原画'
+                    : '${LiveRecorder.instance.qualityHeight}p',
+                style: TextStyle(
+                  color: AppleColors.labelPrimary,
+                  fontSize: 12 * scale,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(width: 8 * scale),
+          CupertinoButton(
             key: const Key('player-live-record-list'),
             padding: EdgeInsets.zero,
             minSize: 34 * scale,

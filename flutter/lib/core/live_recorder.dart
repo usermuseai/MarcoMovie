@@ -13,6 +13,9 @@ class LiveRecorder {
 
   void Function(String message)? onFinished;
 
+  /// 录制清晰度: 0=原画(-c copy), 1080/720/480=转码缩放。
+  int qualityHeight = 0;
+
   bool get isRecording => _sessions.isNotEmpty;
   int get recordingCount => _sessions.length;
   bool isRecordingTitle(String title) => _sessions.containsKey(title.trim());
@@ -231,7 +234,15 @@ class LiveRecorder {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       if (headerLines.isNotEmpty) ...['-headers', '$headerLines\r\n'],
       '-i', url,
-      '-c', 'copy', '-f', 'mpegts', outPath,
+      if (qualityHeight > 0) ...[
+        '-vf', 'scale=-2:$qualityHeight',
+        '-c:v', 'libx264', '-preset', 'veryfast',
+        '-b:v', qualityHeight >= 1080 ? '4000k' : (qualityHeight >= 720 ? '2500k' : '1200k'),
+        '-c:a', 'aac', '-b:a', '128k',
+      ] else ...[
+        '-c', 'copy',
+      ],
+      '-f', 'mpegts', outPath,
     ];
     final proc = await Process.start(ffmpeg, args);
     session.ffmpeg = proc;
