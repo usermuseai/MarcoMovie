@@ -6138,6 +6138,73 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
+  Future<void> _showRecordingList() async {
+    final recorder = LiveRecorder.instance;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final items = recorder.activeRecordings;
+        return CupertinoAlertDialog(
+          title: Text('录制列表 · ${items.length}路'),
+          content: items.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('当前没有正在录制的直播间'),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final item in items)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${item.title} · ${item.seconds ~/ 60}分${item.seconds % 60}秒',
+                                textAlign: TextAlign.left,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            CupertinoButton(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 2),
+                              minSize: 28,
+                              color: CupertinoColors.systemRed,
+                              borderRadius: BorderRadius.circular(8),
+                              onPressed: () async {
+                                final msg =
+                                    await recorder.stopTitle(item.title);
+                                if (dialogContext.mounted) {
+                                  Navigator.of(dialogContext).pop();
+                                }
+                                if (mounted) {
+                                  setState(() {});
+                                  _showHud(msg);
+                                }
+                              },
+                              child: const Text('停止',
+                                  style: TextStyle(
+                                      color: CupertinoColors.white,
+                                      fontSize: 13)),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    );
+    if (mounted) setState(() {});
+  }
+
   void _handleCastTap(Rect? anchorRect) {
     _cancelTransientInteractions(GestureInterruptReason.dialogOpened);
     final castUrl = _activeResolvedMediaUrl.isNotEmpty
@@ -13719,6 +13786,39 @@ class _PlayerScreenState extends State<PlayerScreen>
                   SizedBox(width: 4 * scale),
                   Text(
                     LiveRecorder.instance.isRecordingTitle(_displayTitle) ? '停止' : '录制',
+                    style: TextStyle(
+                      color: AppleColors.labelPrimary,
+                      fontSize: 12 * scale,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(width: 8 * scale),
+          CupertinoButton(
+            key: const Key('player-live-record-list'),
+            padding: EdgeInsets.zero,
+            minSize: 34 * scale,
+            onPressed: _showRecordingList,
+            child: AppleGlassSurface(
+              padding: EdgeInsets.symmetric(
+                horizontal: 11 * scale,
+                vertical: 7 * scale,
+              ),
+              borderRadius: BorderRadius.circular(999),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    CupertinoIcons.list_bullet,
+                    color: AppleColors.labelPrimary,
+                    size: 15 * scale,
+                  ),
+                  SizedBox(width: 4 * scale),
+                  Text(
+                    '录制列表${LiveRecorder.instance.recordingCount > 0 ? ' ${LiveRecorder.instance.recordingCount}' : ''}',
                     style: TextStyle(
                       color: AppleColors.labelPrimary,
                       fontSize: 12 * scale,

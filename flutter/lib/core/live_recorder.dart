@@ -17,6 +17,27 @@ class LiveRecorder {
   int get recordingCount => _sessions.length;
   bool isRecordingTitle(String title) => _sessions.containsKey(title.trim());
 
+  /// 正在录制的直播间列表 (标题 + 已录时长秒)。
+  List<({String title, int seconds})> get activeRecordings => _sessions.values
+      .map((s) => (
+            title: s.title,
+            seconds: DateTime.now().difference(s.startedAt).inSeconds
+          ))
+      .toList();
+
+  /// 停止指定直播间的录制。
+  Future<String> stopTitle(String title) async {
+    final session = _sessions[title.trim()];
+    if (session == null) return '该直播间未在录制';
+    session.stopRequested = true;
+    session.client?.close(force: true);
+    try {
+      session.ffmpeg?.stdin.writeln('q');
+      await session.ffmpeg?.stdin.flush();
+    } catch (_) {}
+    return '正在停止录制 · ${session.title}';
+  }
+
   /// 开始或停止某个直播间的录制。返回提示文案。
   Future<String> toggle({
     required String title,
