@@ -6129,6 +6129,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       headers: _activeResolvedHeaders.isNotEmpty
           ? _activeResolvedHeaders
           : _currentEpisode.headers,
+      preferredDir: widget.storage.customDownloadDir,
     );
     if (mounted) {
       setState(() {});

@@ -22,6 +22,7 @@ class LiveRecorder {
     required String title,
     required String url,
     Map<String, String> headers = const {},
+    String preferredDir = '',
   }) async {
     if (_recording) {
       _stopRequested = true;
@@ -34,19 +35,34 @@ class LiveRecorder {
     _bytes = 0;
     _startedAt = DateTime.now();
     // 后台运行, 完成/中断时通过 onFinished 通知 UI。
-    unawaited(_run(title, url.trim(), headers));
-    final home =
-        Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '.';
-    return '开始录制 · 保存到 $home${Platform.pathSeparator}Downloads${Platform.pathSeparator}MarcoMovie录制';
+    unawaited(_run(title, url.trim(), headers, preferredDir));
+    return '开始录制 · 保存到 ${_resolveOutputDir(preferredDir)}';
   }
 
   void Function(String message)? onFinished;
 
-  Future<Directory> _outputDir() async {
+  /// 录制目录: 优先用户在设置里选的下载目录; 没设则自动选第一个
+  /// 非 C 盘 (D/E/F...) 根目录下的 MarcoMovie录制; 都没有才用下载文件夹。
+  String _resolveOutputDir(String preferredDir) {
+    final sep = Platform.pathSeparator;
+    if (preferredDir.trim().isNotEmpty) {
+      return '${preferredDir.trim()}$sep''MarcoMovie录制';
+    }
+    if (Platform.isWindows) {
+      for (var c = 68; c <= 90; c++) {
+        final root = '${String.fromCharCode(c)}:$sep';
+        if (Directory(root).existsSync()) {
+          return '${root}MarcoMovie录制';
+        }
+      }
+    }
     final home =
         Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '.';
-    final dir = Directory(
-        '$home${Platform.pathSeparator}Downloads${Platform.pathSeparator}MarcoMovie录制');
+    return '$home${sep}Downloads${sep}MarcoMovie录制';
+  }
+
+  Future<Directory> _outputDir(String preferredDir) async {
+    final dir = Directory(_resolveOutputDir(preferredDir));
     await dir.create(recursive: true);
     return dir;
   }
@@ -59,11 +75,11 @@ class LiveRecorder {
     return '.ts';
   }
 
-  Future<void> _run(
-      String title, String url, Map<String, String> headers) async {
+  Future<void> _run(String title, String url, Map<String, String> headers,
+      String preferredDir) async {
     IOSink? sink;
     try {
-      final dir = await _outputDir();
+      final dir = await _outputDir(preferredDir);
       final safe = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
       final name = safe.isEmpty ? '直播' : safe.substring(0, safe.length > 40 ? 40 : safe.length);
       final now = DateTime.now();
