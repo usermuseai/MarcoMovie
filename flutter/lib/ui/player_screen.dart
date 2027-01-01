@@ -6116,13 +6116,19 @@ class _PlayerScreenState extends State<PlayerScreen>
         _showHud(message);
       }
     };
-    final url = _activeResolvedMediaUrl.isNotEmpty
-        ? _activeResolvedMediaUrl
-        : _currentEpisode.url;
+    // 录制必须用真实流地址: _activeResolvedMediaUrl 在 Windows 上常是
+    // 本地代理 (loopback lease) 地址, 二次请求会被拒/秒断。
+    final url = _activeStreamUrl.isNotEmpty
+        ? _activeStreamUrl
+        : (_currentEpisode.url.isNotEmpty
+            ? _currentEpisode.url
+            : _activeResolvedMediaUrl);
     final message = await recorder.toggle(
       title: _displayTitle,
       url: url,
-      headers: _currentEpisode.headers,
+      headers: _activeResolvedHeaders.isNotEmpty
+          ? _activeResolvedHeaders
+          : _currentEpisode.headers,
     );
     if (mounted) {
       setState(() {});

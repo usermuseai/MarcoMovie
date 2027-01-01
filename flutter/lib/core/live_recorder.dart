@@ -74,6 +74,7 @@ class LiveRecorder {
       sink = file.openWrite();
       _client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 15)
+        ..badCertificateCallback = (cert, host, port) => true
         ..userAgent =
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
       if (url.toLowerCase().contains('.m3u8')) {
@@ -94,7 +95,7 @@ class LiveRecorder {
       final mb = (_bytes / 1024 / 1024).toStringAsFixed(1);
       onFinished?.call(_stopRequested
           ? '录制已保存 · ${_filePath.split(Platform.pathSeparator).last} · ${mb}MB'
-          : '录制中断 · 已保存 ${mb}MB');
+          : '录制中断 · 已保存 ${mb}MB · $e');
     } finally {
       _recording = false;
       _client?.close(force: true);
