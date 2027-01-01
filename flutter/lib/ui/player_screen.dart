@@ -13651,7 +13651,7 @@ class _PlayerScreenState extends State<PlayerScreen>
             ),
           ),
         ],
-        if (_isLiveStream && includeLiveFullscreen) ...[
+        if (_isLiveStream) ...[
           SizedBox(width: 8 * scale),
           CupertinoButton(
             key: const Key('player-live-rotate'),
