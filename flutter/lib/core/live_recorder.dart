@@ -92,9 +92,9 @@ class LiveRecorder {
       sink = file.openWrite();
       _client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 15)
-        ..badCertificateCallback = (cert, host, port) => true
         ..userAgent =
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+      _client!.badCertificateCallback = (cert, host, port) => true;
       if (url.toLowerCase().contains('.m3u8')) {
         await _recordHls(url, headers, sink);
       } else {
