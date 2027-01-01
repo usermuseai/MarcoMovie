@@ -35,7 +35,9 @@ class LiveRecorder {
     _startedAt = DateTime.now();
     // 后台运行, 完成/中断时通过 onFinished 通知 UI。
     unawaited(_run(title, url.trim(), headers));
-    return '开始录制';
+    final home =
+        Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '.';
+    return '开始录制 · 保存到 $home${Platform.pathSeparator}Downloads${Platform.pathSeparator}MarcoMovie录制';
   }
 
   void Function(String message)? onFinished;
