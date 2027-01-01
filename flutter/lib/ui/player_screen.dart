@@ -13708,17 +13708,17 @@ class _PlayerScreenState extends State<PlayerScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    LiveRecorder.instance.isRecording
+                    LiveRecorder.instance.isRecordingTitle(_displayTitle)
                         ? CupertinoIcons.stop_circle
                         : CupertinoIcons.recordingtape,
-                    color: LiveRecorder.instance.isRecording
+                    color: LiveRecorder.instance.isRecordingTitle(_displayTitle)
                         ? CupertinoColors.systemRed
                         : AppleColors.labelPrimary,
                     size: 15 * scale,
                   ),
                   SizedBox(width: 4 * scale),
                   Text(
-                    LiveRecorder.instance.isRecording ? '停止' : '录制',
+                    LiveRecorder.instance.isRecordingTitle(_displayTitle) ? '停止' : '录制',
                     style: TextStyle(
                       color: AppleColors.labelPrimary,
                       fontSize: 12 * scale,

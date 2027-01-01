@@ -2,49 +2,45 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// 直播录制: 直链 (FLV/MP4/MKV/TS) 边下边存; m3u8 轮询拉新分片顺序拼接存 .ts。
-/// 保存到用户下载目录 MarcoMovie录制 文件夹。同一时间只录一路。
+/// 直播录制: 优先内置 ffmpeg 拉流 -c copy 转封装 .ts (1号录播同款),
+/// 无 ffmpeg 时直链边下边存 / m3u8 轮询拼接。支持多个直播间同时录制,
+/// 每个直播间一个独立会话 (独立 ffmpeg 进程 / 连接 / 文件)。
 class LiveRecorder {
   LiveRecorder._();
   static final LiveRecorder instance = LiveRecorder._();
 
-  bool _recording = false;
-  bool _stopRequested = false;
-  HttpClient? _client;
-  Process? _ffmpeg;
-  String _filePath = '';
-  int _bytes = 0;
-  DateTime? _startedAt;
+  final Map<String, _Session> _sessions = {};
 
-  bool get isRecording => _recording;
+  void Function(String message)? onFinished;
 
-  /// 开始或停止录制。返回提示文案 (开始/已保存/失败原因)。
+  bool get isRecording => _sessions.isNotEmpty;
+  int get recordingCount => _sessions.length;
+  bool isRecordingTitle(String title) => _sessions.containsKey(title.trim());
+
+  /// 开始或停止某个直播间的录制。返回提示文案。
   Future<String> toggle({
     required String title,
     required String url,
     Map<String, String> headers = const {},
     String preferredDir = '',
   }) async {
-    if (_recording) {
-      _stopRequested = true;
-      _client?.close(force: true);
+    final key = title.trim();
+    final existing = _sessions[key];
+    if (existing != null) {
+      existing.stopRequested = true;
+      existing.client?.close(force: true);
       try {
-        _ffmpeg?.stdin.writeln('q');
-        await _ffmpeg?.stdin.flush();
+        existing.ffmpeg?.stdin.writeln('q');
+        await existing.ffmpeg?.stdin.flush();
       } catch (_) {}
-      return '正在停止录制…';
+      return '正在停止录制 · $key';
     }
     if (url.trim().isEmpty) return '没有可录制的直播地址';
-    _recording = true;
-    _stopRequested = false;
-    _bytes = 0;
-    _startedAt = DateTime.now();
-    // 后台运行, 完成/中断时通过 onFinished 通知 UI。
-    unawaited(_run(title, url.trim(), headers, preferredDir));
-    return '开始录制 · 保存到 ${_resolveOutputDir(preferredDir)}';
+    final session = _Session(key, DateTime.now());
+    _sessions[key] = session;
+    unawaited(_run(session, url.trim(), headers, preferredDir));
+    return '开始录制 · $key · 共${_sessions.length}路 · 保存到 ${_resolveOutputDir(preferredDir)}';
   }
-
-  void Function(String message)? onFinished;
 
   /// 录制目录: 优先用户在设置里选的下载目录; 没设则自动选第一个
   /// 非 C 盘 (D/E/F...) 根目录下的 MarcoMovie录制; 都没有才用下载文件夹。
@@ -66,12 +62,6 @@ class LiveRecorder {
     return '$home${sep}Downloads${sep}MarcoMovie录制';
   }
 
-  Future<Directory> _outputDir(String preferredDir) async {
-    final dir = Directory(_resolveOutputDir(preferredDir));
-    await dir.create(recursive: true);
-    return dir;
-  }
-
   String _extension(String url) {
     final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
     for (final ext in ['.flv', '.mp4', '.mkv', '.mov', '.ts']) {
@@ -80,90 +70,95 @@ class LiveRecorder {
     return '.ts';
   }
 
-  Future<void> _run(String title, String url, Map<String, String> headers,
-      String preferredDir) async {
+  Future<void> _run(_Session session, String url,
+      Map<String, String> headers, String preferredDir) async {
     IOSink? sink;
     try {
-      final dir = await _outputDir(preferredDir);
-      final safe = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-      final name = safe.isEmpty ? '直播' : safe.substring(0, safe.length > 40 ? 40 : safe.length);
+      final dir = Directory(_resolveOutputDir(preferredDir));
+      await dir.create(recursive: true);
+      final safe =
+          session.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+      final name = safe.isEmpty
+          ? '直播'
+          : safe.substring(0, safe.length > 40 ? 40 : safe.length);
       final now = DateTime.now();
       String two(int v) => v.toString().padLeft(2, '0');
       final stamp =
           '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
-      final ext = _findFfmpeg() != null ? '.ts' : _extension(url);
-      final file = File(
-          '${dir.path}${Platform.pathSeparator}${name}_$stamp$ext');
-      _filePath = file.path;
-      sink = file.openWrite();
-      _client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 15)
-        ..userAgent =
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
-      _client!.badCertificateCallback = (cert, host, port) => true;
       final ffmpeg = _findFfmpeg();
+      final ext = ffmpeg != null ? '.ts' : _extension(url);
+      final file =
+          File('${dir.path}${Platform.pathSeparator}${name}_$stamp$ext');
+      session.filePath = file.path;
       if (ffmpeg != null) {
+        await _recordFfmpeg(session, ffmpeg, url, headers, file.path);
+        session.bytes = await file.length();
+      } else {
+        sink = file.openWrite();
+        session.client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 15)
+          ..userAgent =
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+        session.client!.badCertificateCallback = (cert, host, port) => true;
+        if (url.toLowerCase().contains('.m3u8')) {
+          await _recordHls(session, url, headers, sink);
+        } else {
+          await _recordDirect(session, url, headers, sink);
+        }
+        await sink.flush();
         await sink.close();
         sink = null;
-        await _recordFfmpeg(ffmpeg, url, headers, file.path);
-        _bytes = await file.length();
-      } else if (url.toLowerCase().contains('.m3u8')) {
-        await _recordHls(url, headers, sink);
-      } else {
-        await _recordDirect(url, headers, sink);
       }
-      await sink?.flush();
-      await sink?.close();
-      final secs = DateTime.now().difference(_startedAt!).inSeconds;
-      final mb = (_bytes / 1024 / 1024).toStringAsFixed(1);
-      onFinished?.call('录制已保存 · ${file.path.split(Platform.pathSeparator).last} · ${mb}MB · ${secs}s');
+      final secs = DateTime.now().difference(session.startedAt).inSeconds;
+      final mb = (session.bytes / 1024 / 1024).toStringAsFixed(1);
+      onFinished?.call(
+          '录制已保存 · ${file.path.split(Platform.pathSeparator).last} · ${mb}MB · ${secs}s');
     } catch (e) {
       try {
         await sink?.flush();
         await sink?.close();
       } catch (_) {}
-      final mb = (_bytes / 1024 / 1024).toStringAsFixed(1);
-      onFinished?.call(_stopRequested
-          ? '录制已保存 · ${_filePath.split(Platform.pathSeparator).last} · ${mb}MB'
-          : '录制中断 · 已保存 ${mb}MB · $e');
+      final mb = (session.bytes / 1024 / 1024).toStringAsFixed(1);
+      onFinished?.call(session.stopRequested
+          ? '录制已保存 · ${session.filePath.split(Platform.pathSeparator).last} · ${mb}MB'
+          : '录制中断 · ${session.title} · 已保存 ${mb}MB · $e');
     } finally {
-      _recording = false;
-      _client?.close(force: true);
-      _client = null;
+      _sessions.remove(session.title);
+      session.client?.close(force: true);
     }
   }
 
-  Future<HttpClientResponse> _get(String url, Map<String, String> headers) async {
-    final req = await _client!.getUrl(Uri.parse(url));
+  Future<HttpClientResponse> _get(
+      _Session session, String url, Map<String, String> headers) async {
+    final req = await session.client!.getUrl(Uri.parse(url));
     headers.forEach(req.headers.set);
     return req.close();
   }
 
-  Future<void> _recordDirect(
-      String url, Map<String, String> headers, IOSink sink) async {
-    final resp = await _get(url, headers);
+  Future<void> _recordDirect(_Session session, String url,
+      Map<String, String> headers, IOSink sink) async {
+    final resp = await _get(session, url, headers);
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw HttpException('HTTP ${resp.statusCode}');
     }
     await for (final chunk in resp) {
-      if (_stopRequested) break;
+      if (session.stopRequested) break;
       sink.add(chunk);
-      _bytes += chunk.length;
+      session.bytes += chunk.length;
     }
   }
 
-  Future<void> _recordHls(
-      String url, Map<String, String> headers, IOSink sink) async {
+  Future<void> _recordHls(_Session session, String url,
+      Map<String, String> headers, IOSink sink) async {
     final seen = <String>{};
     var playlistUrl = url;
-    while (!_stopRequested) {
-      final resp = await _get(playlistUrl, headers);
+    while (!session.stopRequested) {
+      final resp = await _get(session, playlistUrl, headers);
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         throw HttpException('HTTP ${resp.statusCode}');
       }
       final text = await resp.transform(utf8.decoder).join();
       final lines = text.split('\n').map((l) => l.trim()).toList();
-      // 主播放列表: 跟随第一个 variant。
       final variantIdx =
           lines.indexWhere((l) => l.startsWith('#EXT-X-STREAM-INF'));
       if (variantIdx >= 0) {
@@ -176,15 +171,15 @@ class LiveRecorder {
       }
       var added = false;
       for (final line in lines) {
-        if (_stopRequested) break;
+        if (session.stopRequested) break;
         if (line.isEmpty || line.startsWith('#')) continue;
         final segUrl = Uri.parse(playlistUrl).resolve(line).toString();
         if (!seen.add(segUrl)) continue;
-        final seg = await _get(segUrl, headers);
+        final seg = await _get(session, segUrl, headers);
         if (seg.statusCode < 200 || seg.statusCode >= 300) continue;
         await for (final chunk in seg) {
           sink.add(chunk);
-          _bytes += chunk.length;
+          session.bytes += chunk.length;
         }
         added = true;
       }
@@ -197,22 +192,16 @@ class LiveRecorder {
   String? _findFfmpeg() {
     final sep = Platform.pathSeparator;
     final exeDir = File(Platform.resolvedExecutable).parent.path;
-    final candidates = [
-      '$exeDir${sep}ffmpeg.exe',
-      '$exeDir${sep}ffmpeg',
-      'ffmpeg',
-    ];
-    for (final c in candidates) {
-      if (c == 'ffmpeg' || File(c).existsSync()) return c;
+    for (final c in ['$exeDir${sep}ffmpeg.exe', '$exeDir${sep}ffmpeg']) {
+      if (File(c).existsSync()) return c;
     }
-    return null;
+    return Platform.isWindows ? null : 'ffmpeg';
   }
 
-  Future<void> _recordFfmpeg(String ffmpeg, String url,
+  Future<void> _recordFfmpeg(_Session session, String ffmpeg, String url,
       Map<String, String> headers, String outPath) async {
-    final headerLines = headers.entries
-        .map((e) => '${e.key}: ${e.value}')
-        .join('\r\n');
+    final headerLines =
+        headers.entries.map((e) => '${e.key}: ${e.value}').join('\r\n');
     final args = <String>[
       '-hide_banner', '-loglevel', 'error', '-y',
       '-reconnect', '1', '-reconnect_streamed', '1',
@@ -224,17 +213,28 @@ class LiveRecorder {
       '-c', 'copy', '-f', 'mpegts', outPath,
     ];
     final proc = await Process.start(ffmpeg, args);
-    _ffmpeg = proc;
+    session.ffmpeg = proc;
     final err = StringBuffer();
     proc.stderr.transform(utf8.decoder).listen((t) {
       if (err.length < 500) err.write(t);
     });
     proc.stdout.drain<void>();
     final code = await proc.exitCode;
-    _ffmpeg = null;
+    session.ffmpeg = null;
     final len = await File(outPath).length().catchError((_) => 0);
-    if (!_stopRequested && len < 102400) {
+    if (!session.stopRequested && len < 102400) {
       throw HttpException('ffmpeg 退出码 $code · ${err.toString().trim()}');
     }
   }
+}
+
+class _Session {
+  _Session(this.title, this.startedAt);
+  final String title;
+  final DateTime startedAt;
+  bool stopRequested = false;
+  HttpClient? client;
+  Process? ffmpeg;
+  String filePath = '';
+  int bytes = 0;
 }
