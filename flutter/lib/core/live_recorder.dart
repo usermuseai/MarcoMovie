@@ -112,8 +112,8 @@ class LiveRecorder {
       } else {
         await _recordDirect(url, headers, sink);
       }
-      await sink.flush();
-      await sink.close();
+      await sink?.flush();
+      await sink?.close();
       final secs = DateTime.now().difference(_startedAt!).inSeconds;
       final mb = (_bytes / 1024 / 1024).toStringAsFixed(1);
       onFinished?.call('录制已保存 · ${file.path.split(Platform.pathSeparator).last} · ${mb}MB · ${secs}s');
