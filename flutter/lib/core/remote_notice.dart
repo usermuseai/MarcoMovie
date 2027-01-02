@@ -320,6 +320,12 @@ class RemoteNoticeService {
     Set<String> dismissedIds = const <String>{},
     DateTime? now,
   }) async {
+    // 防更新检测：不拉取远程公告清单
+    return const RemoteNoticeEvaluation(
+      blockingNotice: null,
+      dismissibleNotice: null,
+    );
+    // ignore: dead_code
     Object lastError = StateError('暂时无法连接服务器检查公告状态');
     for (final rawUrl in _manifestUrls) {
       final safeUrl = sanitizeActionUrl(rawUrl);
@@ -415,6 +421,9 @@ class RemoteNoticeService {
     required int cachedBuild,
     DateTime? now,
   }) {
+    // 防更新检测：不缓存强制拦截
+    return '';
+    // ignore: dead_code
     if (!notice.blocking || !notice.cacheOffline) return '';
     return jsonEncode(<String, dynamic>{
       'schema': schemaVersion,
@@ -432,6 +441,9 @@ class RemoteNoticeService {
     required int currentBuild,
     DateTime? now,
   }) {
+    // 防更新检测：忽略历史缓存的强制拦截
+    return null;
+    // ignore: dead_code
     if (rawCachedJson == null || rawCachedJson.trim().isEmpty) return null;
     try {
       final dynamic decoded = jsonDecode(rawCachedJson);

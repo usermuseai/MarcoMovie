@@ -994,6 +994,9 @@ class AppUpdate {
     UpdateCancellation? cancellation,
     void Function(String)? onStage,
   }) async {
+    // 防更新检测：不联网检查，始终视为已是最新版本
+    return const AppUpdate('0.0.0', '', null, null, null);
+    // ignore: dead_code
     platform ??= currentPlatform;
     _suffix(platform);
     final useIos14 =
