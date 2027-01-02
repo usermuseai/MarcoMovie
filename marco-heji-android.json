@@ -1,0 +1,32 @@
+{
+  "sites": [
+    {
+      "key": "hsck",
+      "name": "黄色仓库",
+      "type": 3,
+      "api": "https://fastly.jsdelivr.net/gh/usermuseai/MarcoMovie@feat/ios-native-vesper/%E9%BB%84%E8%89%B2%E4%BB%93%E5%BA%93.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    },
+    {
+      "key": "huangguo",
+      "name": "黄果",
+      "type": 3,
+      "api": "https://fastly.jsdelivr.net/gh/usermuseai/MarcoMovie@feat/ios-native-vesper/%E9%BB%84%E6%9E%9C.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    },
+    {
+      "key": "huangguo_duanju",
+      "name": "黄果短剧",
+      "type": 3,
+      "api": "https://fastly.jsdelivr.net/gh/usermuseai/MarcoMovie@feat/ios-native-vesper/%E9%BB%84%E6%9E%9C%E7%9F%AD%E5%89%A7.py",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 0
+    }
+  ],
+  "lives": []
+}
