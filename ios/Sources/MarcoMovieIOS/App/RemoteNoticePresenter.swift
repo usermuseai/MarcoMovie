@@ -61,6 +61,14 @@ public final class RemoteNoticeCoordinator {
     }
 
     public func onForeground(windowScene: UIWindowScene?) {
+        // vesper build: forced-update gate removed. Clear any blocking
+        // notice cached by a previous install and never check again.
+        defaults.removeObject(forKey: Self.cachedBlockingKey)
+        if activeBlockingNotice != nil {
+            activeBlockingNotice = nil
+            tearDownAllBlockingWindows()
+        }
+        return
         #if DEBUG || targetEnvironment(simulator)
         if SimulatorVerificationHook.isVerifyModeEnabled
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -92,6 +100,9 @@ public final class RemoteNoticeCoordinator {
     }
 
     public func refresh(manualRetry: Bool) {
+        // vesper build: no remote-notice refresh (anti forced-update).
+        defaults.removeObject(forKey: Self.cachedBlockingKey)
+        return
         if !manualRetry && isFetchInFlight {
             return
         }

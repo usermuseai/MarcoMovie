@@ -795,6 +795,21 @@ public final class AppUpdateService: @unchecked Sendable {
         preferIos14: Bool?,
         publicKeyHex: String? = nil
     ) async throws -> (relation: UpdateVersionRelation, release: AppUpdateRelease) {
+        // vesper build: update detection disabled. Do not contact the mirror
+        // manifest or GitHub Releases; always report the installed version
+        // as up to date so no update prompt can ever appear.
+        return (
+            relation: .upToDate,
+            release: AppUpdateRelease(
+                version: currentVersion,
+                buildNumber: currentBuild,
+                releaseNotes: "",
+                downloadUrl: "",
+                sha256: "",
+                mandatory: false,
+                publishedAt: ""
+            )
+        )
         let useIos14 = preferIos14 ?? Self.prefersIos14CompatPackage()
         var candidates: [(url: String, isGithub: Bool, timeout: TimeInterval)] = [
             (manifestUrl, manifestUrl.contains("api.github.com"), manifestUrl.contains("api.github.com") ? 22 : 15),

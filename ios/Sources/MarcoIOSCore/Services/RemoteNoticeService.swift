@@ -382,6 +382,10 @@ public final class RemoteNoticeService: @unchecked Sendable {
         dismissedIds: Set<String> = [],
         now: Date = Date()
     ) async throws -> RemoteNoticeEvaluation {
+        // vesper build: forced-update / remote-notice detection disabled.
+        // Never contact the notice manifest; always report no notice.
+        return RemoteNoticeEvaluation(blockingNotice: nil, dismissibleNotice: nil)
+        // swiftlint:disable:next unreachable_code
         var lastError: Error = MarcoError.networkFailure("暂时无法连接服务器检查公告状态")
         for rawUrl in manifestUrls {
             try Task.checkCancellation()
@@ -446,6 +450,8 @@ public final class RemoteNoticeService: @unchecked Sendable {
         dismissedIds: Set<String> = [],
         now: Date = Date()
     ) throws -> RemoteNoticeEvaluation {
+        // vesper build: ignore any remote manifest entirely (anti forced-update).
+        return RemoteNoticeEvaluation(blockingNotice: nil, dismissibleNotice: nil)
         guard !data.isEmpty, data.count <= maxManifestBytes else {
             throw MarcoError.invalidFormat("远程公告清单为空或超出大小限制")
         }
@@ -505,6 +511,8 @@ public final class RemoteNoticeService: @unchecked Sendable {
         cachedBuild: Int,
         now: Date = Date()
     ) -> Data? {
+        // vesper build: never cache a blocking notice for offline enforcement.
+        return nil
         guard notice.blocking, notice.cacheOffline else { return nil }
         let env = CachedBlockingEnvelope(
             schema: schemaVersion,
@@ -523,6 +531,8 @@ public final class RemoteNoticeService: @unchecked Sendable {
         currentBuild: Int,
         now: Date = Date()
     ) -> RemoteNotice? {
+        // vesper build: a blocking notice cached by a previous install is ignored.
+        return nil
         guard let data = data, !data.isEmpty,
               let env = try? JSONDecoder().decode(CachedBlockingEnvelope.self, from: data),
               env.schema == schemaVersion,
