@@ -1,0 +1,14 @@
+{
+  "sites": [
+    {
+      "key": "hsck",
+      "name": "黄色仓库",
+      "type": 1,
+      "api": "https://444.adcck.cc/api.php/provide/vod/",
+      "searchable": 1,
+      "quickSearch": 1,
+      "filterable": 1
+    }
+  ],
+  "lives": []
+}
