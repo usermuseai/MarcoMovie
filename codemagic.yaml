@@ -59,3 +59,58 @@ workflows:
       - ios/dist/*.ipa
       - ios/dist/*.sha256
       - ios/build-ios.log
+  windows-exe:
+    name: MarcoMovie Windows EXE
+    instance_type: windows_x2
+    max_build_duration: 60
+    environment:
+      flutter: 3.38.9
+    scripts:
+      - name: Install Inno Setup
+        script: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          python scripts/test_windows_installer.py --compiler "$iscc"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Build Windows release
+        script: |
+          Set-Location flutter
+          python prepare_platform.py
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --project-name=marco_movie .
+          python prepare_platform.py
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake -S packages/quickjs_engine/native -B packages/quickjs_engine/native/build -A x64
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build packages/quickjs_engine/native/build --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $editions = Get-Content edition-versions.json -Raw | ConvertFrom-Json
+          $version = $editions.windows.versionName
+          $buildNum = $editions.windows.buildNumber
+          flutter build windows --release --build-name="$version" --build-number="$buildNum"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $releaseDir = "build/windows/x64/runner/Release"
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll")) {
+            $sysDll = Join-Path $env:SystemRoot "System32\$dll"
+            if (Test-Path $sysDll) { Copy-Item $sysDll -Destination $releaseDir -Force }
+          }
+          $ffZip = "$env:TEMP\ffmpeg-win64.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $ffZip
+          Expand-Archive -Path $ffZip -DestinationPath "$env:TEMP\ffmpeg-win64" -Force
+          $ffExe = Get-ChildItem -Path "$env:TEMP\ffmpeg-win64" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ffExe) { throw "ffmpeg.exe not found" }
+          Copy-Item $ffExe.FullName -Destination "$releaseDir/ffmpeg.exe" -Force
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zipName = "MarcoMovie-$version-windows-x64.zip"
+          Copy-Item "windows/runner/resources/app_icon.ico" "$releaseDir/MarcoMovie-$version.ico" -Force
+          Compress-Archive -Path "$releaseDir/*" -DestinationPath "dist/$zipName" -Force
+          $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$PWD/dist/$zipName.sha256", "$hash  $zipName`n", [System.Text.Encoding]::ASCII)
+          python ../scripts/platform_package_names.py --folder dist --platform windows --version "$version"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist
+    artifacts:
+      - flutter/dist/*.exe
+      - flutter/dist/*.zip
+      - flutter/dist/*.sha256
