@@ -68,85 +68,15 @@ public final class RemoteNoticeCoordinator {
             activeBlockingNotice = nil
             tearDownAllBlockingWindows()
         }
-        return
-        #if DEBUG || targetEnvironment(simulator)
-        if SimulatorVerificationHook.isVerifyModeEnabled
-            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        {
-            return
-        }
-        #endif
-
-        restoreCachedBlockingIfNeeded()
-        if let blocking = activeBlockingNotice {
-            presentBlockingWindowsAcrossAllScenes(for: blocking)
-        }
-
-        if isFetchInFlight {
-            return
-        }
-        let shouldFetch: Bool
-        if !hasStartedInitialFetch {
-            shouldFetch = true
-        } else if let last = lastSuccessfulFetchDate {
-            shouldFetch = Date().timeIntervalSince(last) >= RemoteNoticeService.foregroundRecheckInterval
-        } else {
-            shouldFetch = true
-        }
-        if shouldFetch {
-            hasStartedInitialFetch = true
-            refresh(manualRetry: false)
-        }
     }
 
     public func refresh(manualRetry: Bool) {
         // vesper build: no remote-notice refresh (anti forced-update).
+        _ = manualRetry
         defaults.removeObject(forKey: Self.cachedBlockingKey)
-        return
-        if !manualRetry && isFetchInFlight {
-            return
-        }
-        if manualRetry {
-            setBlockingStatusText("正在连接服务器重新检查状态…", isError: false)
-        }
-        fetchTask?.cancel()
-        isFetchInFlight = true
-        fetchGeneration &+= 1
-        let generation = fetchGeneration
-        let (ver, build) = RemoteNoticeService.installedAppVersionAndBuild()
-        let dismissed = RemoteNoticeService.decodeDismissedIds(
-            from: defaults.stringArray(forKey: Self.dismissedIdsKey)
-        )
-        let svc = service
-        fetchTask = Task { [weak self] in
-            defer {
-                if let strongSelf = self, strongSelf.fetchGeneration == generation {
-                    strongSelf.isFetchInFlight = false
-                }
-            }
-            do {
-                let eval = try await svc.fetchAndEvaluate(
-                    platform: "ios",
-                    currentVersion: ver,
-                    currentBuild: build,
-                    dismissedIds: dismissed
-                )
-                guard !Task.isCancelled else { return }
-                self?.applyEvaluation(eval, version: ver, build: build, manualRetry: manualRetry)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                if manualRetry {
-                    self?.setBlockingStatusText(
-                        "暂时无法连接服务器，请检查网络后重试。",
-                        isError: true
-                    )
-                }
-                if let blocking = self?.activeBlockingNotice {
-                    self?.presentBlockingWindowsAcrossAllScenes(for: blocking)
-                }
-            }
+        if activeBlockingNotice != nil {
+            activeBlockingNotice = nil
+            tearDownAllBlockingWindows()
         }
     }
 
